@@ -1,0 +1,961 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ロスト・コード：リライツ - バランス調整パッチ v3.8 -</title>
+    <style>
+        body {
+            background-color: #0b0f19;
+            color: #e2e8f0;
+            font-family: 'Helvetica Neue', Arial, sans-serif;
+            margin: 0;
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            overflow-x: hidden;
+        }
+        #game-container {
+            max-width: 750px;
+            width: 100%;
+            background: #1e293b;
+            padding: 20px;
+            border-radius: 16px;
+            box-shadow: 0 15px 35px rgba(0,0,0,0.6);
+            border: 1px solid #334155;
+            box-sizing: border-box;
+        }
+        h1 { text-align: center; color: #38bdf8; margin-bottom: 5px; font-size: 28px; }
+        .status-header { text-align: center; color: #94a3b8; font-size: 14px; margin-bottom: 20px; }
+        .prob-header { text-align: center; color: #94a3b8; font-size: 12px; margin-top: -15px; margin-bottom: 15px; }
+        .prob-header.boosted #prob-ur { color: #ef4444; font-weight: bold; animation: pulse 1s infinite; }
+        .prob-header #prob-ur { color: #fbbf24; }
+        .prob-header #prob-ssr { color: #fbbf24; }
+        
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.5; }
+        }
+
+        .screen { display: none; }
+        .screen.active { display: block; }
+
+        /* バトルエリア */
+        .battle-arena {
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+            background: #0f172a;
+            padding: 20px;
+            border-radius: 12px;
+            margin-bottom: 15px;
+            min-height: 180px;
+            border: 1px solid #1e293b;
+            position: relative;
+        }
+        .unit-box {
+            width: 45%;
+            text-align: center;
+            transition: transform 0.1s ease;
+        }
+        .unit-name { font-weight: bold; font-size: 16px; margin-bottom: 8px; }
+        .hp-bar-container {
+            background: #334155;
+            border-radius: 6px;
+            height: 14px;
+            overflow: hidden;
+            margin-bottom: 5px;
+        }
+        .hp-bar {
+            background: linear-gradient(90deg, #22c55e, #4ade80);
+            height: 100%;
+            width: 100%;
+            transition: width 0.3s ease;
+        }
+        .hp-bar.boss { background: linear-gradient(90deg, #ef4444, #f87171); }
+
+        /* ダメージポップアップ */
+        .damage-popup {
+            position: absolute;
+            top: 40%;
+            right: 20%;
+            font-size: 32px;
+            font-weight: 900;
+            color: #ff3366;
+            text-shadow: 0 0 8px #000, 0 0 4px #000;
+            animation: popupAnim 0.6s ease-out forwards;
+            pointer-events: none;
+            z-index: 10;
+        }
+        .damage-popup.heal { color: #22c55e; left: 20%; right: auto; }
+        .damage-popup.syn { color: #fbbf24; font-size: 38px; }
+
+        @keyframes popupAnim {
+            0% { transform: scale(0.5) translateY(0); opacity: 0; }
+            20% { transform: scale(1.2) translateY(-10px); opacity: 1; }
+            80% { transform: scale(1) translateY(-20px); opacity: 1; }
+            100% { transform: scale(0.8) translateY(-30px); opacity: 0; }
+        }
+
+        /* カードグリッド */
+        .card-grid {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 10px;
+            margin-bottom: 15px;
+        }
+        .char-card {
+            background: #1e293b;
+            border: 2px solid #475569;
+            border-radius: 8px;
+            padding: 10px;
+            text-align: center;
+            cursor: pointer;
+            transition: transform 0.2s, border-color 0.2s, background-color 0.2s;
+            position: relative;
+        }
+        .char-card:hover { transform: translateY(-3px); background: #334155; }
+        .char-card.selected { border-color: #38bdf8; box-shadow: 0 0 10px #38bdf8; }
+        .char-card.disabled { opacity: 0.4; cursor: not-allowed; transform: none !important; background: #0f172a; border-color: #1e293b; }
+        
+        .attack-dash { transform: translateY(-20px) scale(1.05); border-color: #ff3366 !important; background: #451a2d !important; }
+        .boss-shake { animation: shake 0.2s ease-in-out 2; }
+        @keyframes shake {
+            0%, 100% { transform: translateX(0); }
+            25% { transform: translateX(-8px); }
+            75% { transform: translateX(8px); }
+        }
+
+        .limit-badge {
+            position: absolute;
+            top: -8px;
+            right: -5px;
+            background: #a855f7;
+            color: white;
+            font-size: 11px;
+            font-weight: bold;
+            padding: 1px 6px;
+            border-radius: 10px;
+            border: 1px solid #c084fc;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.4);
+        }
+
+        /* レア度デザイン */
+        .badge { font-size: 11px; padding: 2px 6px; border-radius: 4px; font-weight: bold; color: white; display: inline-block; margin-bottom: 5px;}
+        .bg-UR { background: #f43f5e; box-shadow: 0 0 8px #f43f5e; }
+        .bg-SSR { background: #ea580c; box-shadow: 0 0 4px #ea580c; }
+        .bg-R { background: #eab308; color: #0f172a; box-shadow: 0 0 3px rgba(234, 179, 8, 0.5); }
+        .bg-N { background: #64748b; }
+
+        #log-window {
+            background: #020617;
+            border: 1px solid #1e293b;
+            height: 140px;
+            overflow-y: auto;
+            padding: 10px;
+            border-radius: 8px;
+            font-family: monospace;
+            font-size: 13px;
+            line-height: 1.6;
+            margin-bottom: 15px;
+        }
+
+        .btn {
+            background: #2563eb; color: white; border: none; padding: 12px;
+            font-size: 16px; border-radius: 8px; cursor: pointer; width: 100%;
+            font-weight: bold; transition: background 0.2s, cubic-bezier(0.4, 0, 0.2, 1); margin-top: 5px;
+        }
+        .btn:hover { background: #1d4ed8; }
+        .btn:disabled { background: #475569; cursor: not-allowed; }
+        .btn-danger { background: #dc2626; }
+        .btn-danger:hover { background: #b91c1c; }
+        
+        .btn-gacha-main { background: #10b981; border: 1px solid #34d399; margin-bottom: 8px; }
+        .btn-gacha-main:hover { background: #059669; }
+
+        .btn-boost-sub { background: #2563eb; margin-top: 5px; margin-bottom: 5px; font-size: 14px; padding: 8px; }
+        .btn-boost-sub:hover { background: #1d4ed8; }
+        .btn-boost-sub.active { background: #dc2626; border: 1px solid #f87171; animation: pulse 2s infinite; }
+
+        .reward-options { display: grid; grid-template-columns: 1fr; gap: 10px; margin-top: 15px; }
+        .reward-btn {
+            background: #0f172a; border: 1px solid #38bdf8; color: #38bdf8;
+            padding: 12px; border-radius: 8px; cursor: pointer; text-align: left;
+            transition: all 0.2s; font-size: 14px;
+        }
+        .reward-btn:hover { background: #38bdf8; color: #0f172a; }
+
+        /* クリア画面装飾 */
+        .clear-screen-box {
+            text-align: center;
+            padding: 40px 20px;
+            background: radial-gradient(circle, #1e1b4b 0%, #0f172a 100%);
+            border-radius: 12px;
+            border: 2px solid #fbbf24;
+            box-shadow: 0 0 25px rgba(251, 191, 36, 0.4);
+        }
+
+        @keyframes glitch {
+            0% { background-color: #0b0f19; transform: translate(0); }
+            20% { background-color: #ff0055; transform: translate(-3px, 3px); }
+            40% { background-color: #00ffcc; transform: translate(3px, -3px); }
+            100% { background-color: #0b0f19; transform: translate(0); }
+        }
+        .glitch-effect { animation: glitch 0.1s infinite; }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <h1>ロスト・コード：リライツ</h1>
+    <div class="status-header">
+        階層: <span id="layer-txt">1</span> / 50 | 
+        最高到達階層: <span id="high-layer-txt" style="color: #38bdf8; font-weight: bold;">1</span> | 
+        メモリー結晶: <span id="stone-txt">1000</span>
+    </div>
+    <div class="prob-header" id="prob-container">現在のガチャ確率 ➔ UR: <span id="prob-ur">1.0</span>% | SSR: <span id="prob-ssr">4.0</span>%</div>
+    
+    <div id="log-window">環境適応：全体修復パッチ（最大HP+75）、結晶抽出（+2000個）、および火力強化パッチ（ATK+15〜35）の調整（v3.8：最深部ボス強化）を適用しました。</div>
+
+    <div id="gacha-screen" class="screen active">
+        <div class="card-grid" id="gacha-result-display" style="grid-template-columns: repeat(5, 1fr); min-height: 100px; border: 1px dashed #475569; border-radius: 8px; padding: 10px; align-items: center; justify-content: center; color: #64748b;">
+            ここにガチャの結果が表示されます
+        </div>
+        
+        <button id="gacha-btn" class="btn btn-gacha-main" onclick="pull10Gacha()">10連ガチャを実行 (消費: 1000)</button>
+        <button id="boost-btn" class="btn btn-boost-sub" onclick="toggleUrBoost()">⚙️ コード・オーバードライブ (消費: 2000結晶 / 次の10連のみUR確率3.5倍)</button>
+        
+        <h3 style="margin-top: 20px;">現在の全所持キャラクター (3人選択してバトルへ)</h3>
+        <div class="card-grid" id="collection-display"></div>
+        <button id="to-battle-btn" class="btn btn-danger" onclick="initBattleScreen()" disabled>バトルへ進む (0/3人選択中)</button>
+    </div>
+
+    <div id="battle-screen" class="screen">
+        <div class="battle-arena" id="battle-arena-box">
+            <div class="unit-box">
+                <div class="unit-name">プレイヤー部隊</div>
+                <div class="hp-bar-container"><div id="player-hp-bar" class="hp-bar"></div></div>
+                <div id="player-hp-txt">HP: 0 / 0</div>
+            </div>
+            <div style="align-self: center; font-weight: bold; color: #f43f5e; font-size: 20px;">VS</div>
+            <div class="unit-box" id="boss-visual-box">
+                <div class="unit-name" id="boss-name-txt">バグ・クラスα</div>
+                <div class="hp-bar-container"><div id="boss-hp-bar" class="hp-bar boss"></div></div>
+                <div id="boss-hp-txt">HP: 100 / 100</div>
+            </div>
+        </div>
+
+        <h3 id="battle-instruction">行動させるキャラクターを選択してください</h3>
+        <div class="card-grid" id="battle-cards-display"></div>
+    </div>
+
+    <div id="reward-screen" class="screen">
+        <h2 id="reward-title">階層クリア報酬</h2>
+        <p id="reward-bonus-txt" style="color: #4ade80; font-weight: bold; font-size: 16px;">🎉 階層クリアボーナス：メモリー結晶 +1000個 をチャージしました！</p>
+        <p id="reward-instruction">さらに、以下のコードパッチから1つ選択して次の階層へ進みます：</p>
+        <div class="reward-options" id="reward-options-container"></div>
+    </div>
+
+    <!-- ゲームクリア画面 -->
+    <div id="clear-screen" class="screen">
+        <div class="clear-screen-box">
+            <h2 style="color: #fbbf24; font-size: 32px; margin-bottom: 10px;">✨ MISSION COMPLETE ✨</h2>
+            <h3 style="color: #38bdf8; font-size: 22px; margin-bottom: 30px;">世界線修復完了 - GAME CLEAR -</h3>
+            <p style="line-height: 1.8; color: #cbd5e1; max-width: 500px; margin: 0 auto 30px auto;">
+                ついに最深部「深度50層」のエラーコアを完全に消去しました！<br>
+                崩壊しかけていたコードは再構成され、世界に安定が戻ります。<br>
+                あなたの卓越した戦略と、限界を超えて育て上げたキャラクターたちに最大の敬意を。
+            </p>
+            <div style="background: #0f172a; border: 1px solid #334155; padding: 15px; border-radius: 8px; display: inline-block; margin-bottom: 30px;">
+                <span style="color: #94a3b8;">最終到達階層:</span> <span style="color: #fbbf24; font-weight: bold; font-size: 18px;">50層 (最深部クリア)</span>
+            </div>
+            <button class="btn" style="background: linear-gradient(135deg, #3b82f6, #1d4ed8); width: auto; padding: 12px 40px;" onclick="location.reload()">最初から再挑戦する</button>
+        </div>
+    </div>
+</div>
+
+<script>
+    // --- キャラクターデータ ---
+    const POOL = {
+        UR: [
+            {name: "ノア", hp: 330, atk: 105, desc: "敵に105ダメ＋味方全体HP45超絶回復", rarity: "UR"},
+            {name: "アキラ", hp: 285, atk: 120, desc: "敵に120ダメ＋次のボス攻撃力を完全半減", rarity: "UR"},
+            {name: "クロノス", hp: 270, atk: 124, desc: "敵に124ダメ＋次行動 of味方火力を1.5倍に拡張", rarity: "UR"}
+        ],
+        SSR: [
+            {name: "シグナル", hp: 180, atk: 90, desc: "敵に90ダメ＋次のボス攻撃力を25%ダウン", rarity: "SSR"}, 
+            {name: "レイ", hp: 175, atk: 70, desc: "敵に70ダメ＋次行動の味方火力1.3倍", rarity: "SSR"}, 
+            {name: "サクラ", hp: 195, atk: 80, desc: "敵に80ダメ＋味方全体HP20回復", rarity: "SSR"} 
+        ],
+        R: [
+            {name: "チカ", hp: 165, atk: 45, desc: "通常45ダメ(味方にレイがいれば110ダメ)", rarity: "R"},
+            {name: "ジョー", hp: 180, atk: 40, desc: "敵に40ダメ。自身のHPを35回復する", rarity: "R"},
+            {name: "ルキア", hp: 160, atk: 55, desc: "通常55ダメ(純粋なR級高火力アタッカー)", rarity: "R"}
+        ],
+        N: [
+            {name: "プロト歩兵", hp: 40, atk: 40, desc: "シンプルな40ダメ(凸時の伸び率アップ！)", rarity: "N"},
+            {name: "ジャンクメカ", hp: 30, atk: 45, desc: "シンプルな45ダメ(要・限界突破)", rarity: "N"},
+            {name: "ダストバグ", hp: 30, atk: 38, desc: "シンプルな38ダメ(数で勝負するエラー屑)", rarity: "N"},
+            {name: "リサイクル電池", hp: 40, atk: 35, desc: "シンプルな35ダメ(タフな使い捨て電源)", rarity: "N"}
+        ]
+    };
+
+    const RARITY_SCORE = { "UR": 4, "SSR": 3, "R": 2, "N": 1 };
+
+    // 各レアリティの凸（限界突破）時の上昇パラメーター設定
+    const GROWTH_BONUS = {
+        UR:  { hp: 75, atk: 18 }, 
+        SSR: { hp: 32, atk: 10 }, 
+        R:   { hp: 22, atk: 18 },  
+        N:   { hp: 24, atk: 2 }   
+    };
+
+    // --- ゲーム状態管理 ---
+    let state = {
+        stones: 1000, 
+        layer: 1,
+        highLayer: 1, 
+        pool: [],          
+        selectedIds: [],   
+        buffs: { atkPlus: 0, hpPlus: 0 },
+        rates: { UR: 0.01, SSR: 0.04 },
+        isUrBoosted: false,      
+        baseUrRateBackup: 0.01   
+    };
+
+    let battleState = {
+        boss: { name: "", hp: 100, maxHp: 100, atk: 18, nextDebuff: false, nextAtkCut: 0.0 }, 
+        player: { chars: [], nextBuff: false, buffRate: 1.5 }, 
+        isPlayerTurn: true
+    };
+
+    let isProcessingAction = false;
+    let rewardEventState = { isDoubleReward: false, rewardCount: 0 };
+    let currentRewards = {};
+
+    function loadHighScore() {
+        const saved = localStorage.getItem("lost_code_high_layer");
+        if (saved) {
+            state.highLayer = parseInt(saved, 10);
+        } else {
+            state.highLayer = 1;
+        }
+        updateHeader();
+    }
+
+    function updateHeader() {
+        if (state.layer > state.highLayer) {
+            state.highLayer = state.layer;
+            localStorage.setItem("lost_code_high_layer", state.highLayer);
+        }
+        document.getElementById("layer-txt").innerText = state.layer;
+        document.getElementById("high-layer-txt").innerText = state.highLayer;
+        document.getElementById("stone-txt").innerText = state.stones;
+        
+        document.getElementById("prob-ur").innerText = (state.rates.UR * 100).toFixed(1);
+        document.getElementById("prob-ssr").innerText = (state.rates.SSR * 100).toFixed(1);
+        
+        const probContainer = document.getElementById("prob-container");
+        const boostBtn = document.getElementById("boost-btn");
+        if (state.isUrBoosted) {
+            probContainer.classList.add("boosted");
+            if (boostBtn) {
+                boostBtn.innerText = "⚡ オーバードライブ発動中！ (次回のUR確率3.5倍)";
+                boostBtn.classList.add("active");
+            }
+        } else {
+            probContainer.classList.remove("boosted");
+            if (boostBtn) {
+                boostBtn.innerText = "⚙️ コード・オーバードライブ (消費: 2000結晶 / 次の10連のみUR確率3.5倍)";
+                boostBtn.classList.remove("active");
+            }
+        }
+    }
+
+    function toggleUrBoost() {
+        if (state.isUrBoosted) {
+            addLog("ℹ️ すでにオーバードライブはシグナルを受信しています。");
+            return;
+        }
+        if (state.stones < 2000) {
+            addLog("❌ メモリー結晶が不足しています！ (必要: 2000個)");
+            return;
+        }
+
+        state.stones -= 2000;
+        state.isUrBoosted = true;
+        state.baseUrRateBackup = state.rates.UR; 
+        state.rates.UR = state.rates.UR * 3.5;     
+
+        addLog("⚡ <b>【システムハック】オーバードライブコード適用！次の10連ガチャのみUR確率が3.5倍に跳ね上がります！</b>");
+        updateHeader();
+    }
+
+    function loadPreviousTeam() {
+        const savedTeam = localStorage.getItem("lost_code_prev_team");
+        if (savedTeam) {
+            const team = JSON.parse(savedTeam);
+            state.selectedIds = team.filter(name => {
+                let charInPool = state.pool.find(p => p.name === name);
+                return charInPool && charInPool.currentHp > 0;
+            });
+        }
+    }
+
+    function addLog(text) {
+        const logWin = document.getElementById("log-window");
+        logWin.innerHTML += "<div>" + text + "</div>";
+        logWin.scrollTop = logWin.scrollHeight;
+    }
+
+    function triggerPopup(amount, isHeal, isSyn) {
+        const arena = document.getElementById("battle-arena-box");
+        const popup = document.createElement("div");
+        popup.className = `damage-popup ${isHeal ? 'heal' : ''} ${isSyn ? 'syn' : ''}`;
+        popup.innerText = isHeal ? `+${amount}` : amount;
+        arena.appendChild(popup);
+        setTimeout(() => popup.remove(), 600);
+    }
+
+    function getCharMaxHp(char) {
+        const defaultBonus = GROWTH_BONUS[char.rarity] || {hp: 12, atk: 3};
+        let hpGrowth = (char.name === "サクラ") ? 40 : defaultBonus.hp; 
+        return char.hp + state.buffs.hpPlus + (char.loopCount * hpGrowth);
+    }
+
+    function getCharAtkBonus(char) {
+        const defaultBonus = GROWTH_BONUS[char.rarity] || {hp: 12, atk: 3};
+        let atkGrowth = (char.name === "シグナル") ? 13 : defaultBonus.atk; 
+        return char.loopCount * atkGrowth;
+    }
+
+    function pull10Gacha() {
+        if (state.stones < 1000) {
+            addLog("❌ メモリー結晶が不足しています！");
+            return;
+        }
+        state.stones -= 1000;
+        updateHeader();
+        
+        document.getElementById("gacha-btn").disabled = true;
+        if (document.getElementById("boost-btn")) document.getElementById("boost-btn").disabled = true;
+        
+        const resultDisplay = document.getElementById("gacha-result-display");
+        resultDisplay.innerHTML = "データ解析中...";
+        
+        let results = [];
+        let hasUR = false;
+
+        for(let i=0; i<10; i++) {
+            let rand = Math.random(); 
+            let char;
+
+            if (rand < state.rates.UR) { 
+                char = POOL.UR[Math.floor(Math.random()*POOL.UR.length)]; 
+                hasUR = true; 
+            } else if (rand < (state.rates.UR + state.rates.SSR)) { 
+                char = POOL.SSR[Math.floor(Math.random()*POOL.SSR.length)]; 
+            } else if (rand < (state.rates.UR + state.rates.SSR + 0.15)) { 
+                char = POOL.R[Math.floor(Math.random()*POOL.R.length)]; 
+            } else { 
+                char = POOL.N[Math.floor(Math.random()*POOL.N.length)]; 
+            }
+            results.push(char);
+        }
+
+        if (hasUR) {
+            document.body.classList.add("glitch-effect");
+            addLog("⚙️ 🔴 <b>警告: 超高純度URユニットのサルベージに成功！</b> 🔴 ⚙️");
+        }
+
+        setTimeout(() => {
+            document.body.classList.remove("glitch-effect");
+            resultDisplay.innerHTML = "";
+            
+            results.forEach(c => {
+                resultDisplay.innerHTML += `<div style="font-size:12px; text-align:center;"><span class="badge bg-${c.rarity}">${c.rarity}</span><br>${c.name}</div>`;
+                
+                let existing = state.pool.find(p => p.name === c.name);
+                if (existing) {
+                    existing.loopCount++; 
+                    existing.currentHp = getCharMaxHp(existing);
+                    addLog(`🔄 <b>【限界突破】</b> ${c.name} ＋${existing.loopCount}凸！`);
+                } else {
+                    let newChar = { ...c, loopCount: 0 };
+                    newChar.currentHp = getCharMaxHp(newChar);
+                    state.pool.push(newChar);
+                }
+            });
+            
+            if (state.isUrBoosted) {
+                state.rates.UR = state.baseUrRateBackup;
+                state.isUrBoosted = false;
+                addLog("⚡ <i>オーバードライブ回路が冷却モードに移行しました。UR確率が通常に戻ります。</i>");
+            }
+
+            state.pool.sort((a, b) => RARITY_SCORE[b.rarity] - RARITY_SCORE[a.rarity]);
+            addLog("🎲 アーカイブ完了。戦闘部隊を選別してください。");
+            
+            document.getElementById("gacha-btn").disabled = false;
+            if (document.getElementById("boost-btn")) document.getElementById("boost-btn").disabled = false;
+            
+            updateHeader();
+            loadPreviousTeam();
+            renderCollection();
+        }, 1000);
+    }
+
+    function renderCollection() {
+        const display = document.getElementById("collection-display");
+        display.innerHTML = "";
+        
+        if (state.pool.length === 0) {
+            display.innerHTML = `<div style="grid-column: span 3; text-align: center; color: #64748b; padding: 20px;">所持キャラクターがいません。上のボタンから10連ガチャを引いてください！</div>`;
+            const btn = document.getElementById("to-battle-btn");
+            btn.innerText = `バトルへ進む (0/3人選択中)`;
+            btn.disabled = true;
+            return;
+        }
+
+        state.pool.forEach((char) => {
+            const isSelected = state.selectedIds.includes(char.name);
+            const maxHp = getCharMaxHp(char);
+            const bonusAtk = getCharAtkBonus(char);
+            const finalAtk = char.atk + state.buffs.atkPlus + bonusAtk;
+            
+            const isDead = char.currentHp <= 0;
+            let hpColor = char.currentHp < maxHp * 0.3 ? '#f43f5e' : '#94a3b8';
+
+            display.innerHTML += `
+                <div class="char-card ${isSelected ? 'selected' : ''} ${isDead ? 'disabled' : ''}" onclick="${isDead ? '' : `toggleSelectCharacter('${char.name}')`}">
+                    ${char.loopCount > 0 ? `<span class="limit-badge">＋${char.loopCount}</span>` : ''}
+                    <span class="badge bg-${char.rarity}">${char.rarity}</span>
+                    <div style="font-weight:bold;">${char.name} ${isDead ? '<span style="color:#f43f5e;">(大破中)</span>' : ''}</div>
+                    <div style="font-size:12px; color:${hpColor};">HP: ${char.currentHp}/${maxHp} | ATK:${finalAtk}</div>
+                </div>`;
+        });
+
+        const btn = document.getElementById("to-battle-btn");
+        btn.innerText = `バトルへ進む (${state.selectedIds.length}/3人選択中)`;
+        btn.disabled = state.selectedIds.length !== 3;
+    }
+
+    function toggleSelectCharacter(name) {
+        const existIdx = state.selectedIds.indexOf(name);
+        if (existIdx > -1) {
+            state.selectedIds.splice(existIdx, 1);
+        } else {
+            if (state.selectedIds.length >= 3) return;
+            let char = state.pool.find(p => p.name === name);
+            if (char && char.currentHp <= 0) return;
+            state.selectedIds.push(name);
+        }
+        renderCollection();
+    }
+
+    function switchScreen(screenId) {
+        document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+        document.getElementById(screenId).classList.add('active');
+    }
+
+    function initBattleScreen() {
+        localStorage.setItem("lost_code_prev_team", JSON.stringify(state.selectedIds));
+        switchScreen("battle-screen");
+        
+        let baseHpGrowth = 75;
+        let baseAtkGrowth = 33; 
+        let isMilestone = (state.layer % 5 === 0);
+        let warnMsg = "";
+        
+        if (isMilestone) {
+            baseHpGrowth = Math.floor(baseHpGrowth * 1.5);
+            if (state.layer === 10) {
+                baseAtkGrowth = Math.floor(baseAtkGrowth * 1.45); 
+            } else if (state.layer === 15) {
+                baseAtkGrowth = Math.floor(baseAtkGrowth * 1.80); 
+            } else {
+                baseAtkGrowth = Math.floor(baseAtkGrowth * 1.95); 
+            }
+        }
+
+        let bossMaxHp = 100 + (state.layer * baseHpGrowth);
+        let bossAtk = 18 + (state.layer * baseAtkGrowth); 
+
+        // 30層以上のベースHP/ATK補正
+        if (state.layer >= 30 && state.layer <= 50) {
+            bossMaxHp = Math.floor(bossMaxHp * 1.15);
+            bossAtk = Math.floor(bossAtk * 1.15);
+        }
+
+        // 【変更】45層と50層のステータスをさらに20%増加
+        if (state.layer === 50) {
+            baseAtkGrowth = Math.floor(baseAtkGrowth * 3.0); // 2.5倍から3.0倍へ強化 (20%UP)
+            bossMaxHp = Math.floor(bossMaxHp * 1.20);       // 全体補正を1.2倍上乗せ
+            bossAtk = Math.floor(bossAtk * 1.20);
+            warnMsg = "🚨 <b>【最終防衛システム】深度50層：根源「オメガ・エラー・コア」超バフ検出！！攻撃出力・装甲コードが更に20%強化されています！</b>";
+        } else if (state.layer >= 45 && state.layer < 50) {
+            baseAtkGrowth = Math.floor(baseAtkGrowth * 2.2);
+            bossMaxHp = Math.floor(bossMaxHp * 1.20);       // 45層以上のボスHPを20%強化
+            bossAtk = Math.floor(bossAtk * 1.20);           // 45層以上のボスATKを20%強化
+            warnMsg = "🚨 <b>【致命的エラー】深度45層突破。エネミーの物理破壊衝動および自己修復コードが激化中！(能力がさらに20%UP)</b>";
+        } else if (state.layer >= 40 && state.layer < 45) {
+            baseAtkGrowth = Math.floor(baseAtkGrowth * 1.6);
+            warnMsg = "⚠️ <b>【警告】深度40層を感知。エネミーコードのコア攻撃出力およびコアセル耐久値が大幅強化！(能力15%UP適用中)</b>";
+        } else if (state.layer >= 35 && state.layer < 40) {
+            baseAtkGrowth = Math.floor(baseAtkGrowth * 1.1);
+            warnMsg = "ℹ️ <i>アナライズ：35層〜39層区間。エネミーデータ異常感知。(能力15%UP適用中)</i>";
+        } else if (state.layer >= 30 && state.layer < 35) {
+            baseAtkGrowth = Math.floor(baseAtkGrowth * 1.25);
+            warnMsg = "⚠️ <i>警告：深度30層突破。これより先のエネミーはコアコードが15%バフ強化されます。警戒してください。</i>";
+        }
+
+        battleState.boss = {
+            name: state.layer === 50 ? "⚠️極点核心: 終焉バグ「Ω」" : (isMilestone ? `⚠️壊滅コア: 極大バグ「${String.fromCharCode(65 + (state.layer % 26))}」` : `破滅コア: バグ・プロトコル「${String.fromCharCode(65 + (state.layer % 26))}」`),
+            maxHp: bossMaxHp, 
+            atk: bossAtk,   
+            nextDebuff: false,
+            nextAtkCut: 0.0
+        };
+        battleState.boss.hp = battleState.boss.maxHp;
+
+        battleState.player.chars = state.selectedIds.map(name => {
+            let c = state.pool.find(p => p.name === name);
+            let bonusAtk = getCharAtkBonus(c);
+            let maxHp = getCharMaxHp(c);
+            return { 
+                name: c.name, rarity: c.rarity, desc: c.desc,
+                maxHp: maxHp, 
+                hp: c.currentHp, 
+                atk: c.atk + state.buffs.atkPlus + bonusAtk,
+                loopCount: c.loopCount, acted: false 
+            };
+        });
+        battleState.player.nextBuff = false;
+        battleState.player.buffRate = 1.5; 
+        battleState.isPlayerTurn = true;
+        isProcessingAction = false; 
+
+        if (state.layer === 50) {
+            addLog("<br>🔥 <b>【最終決戦】階層 50：すべてのバグ of 根源との戦いです！</b>");
+        } else if (isMilestone) {
+            let logMsg = `<br>🚨 <b>【チェックポイント警告】階層 ${state.layer}：ボスが出現！</b>`;
+            if (state.layer === 10) {
+                logMsg += " <span style='color:#38bdf8;'>(※この階層のボス攻撃力はマイルドに調整されています)</span>";
+            }
+            addLog(logMsg);
+        } else {
+            addLog("<br>⚔️ <b>階層 " + state.layer + " の決戦開始！</b>");
+        }
+        
+        if (warnMsg !== "") {
+            addLog(warnMsg);
+        }
+        
+        updateBattleUI();
+        renderBattleCards();
+    }
+
+    function updateBattleUI() {
+        const b = battleState.boss;
+        document.getElementById("boss-name-txt").innerText = b.name;
+        document.getElementById("boss-hp-txt").innerText = `HP: ${Math.max(0, b.hp)} / ${b.maxHp}`;
+        document.getElementById("boss-hp-bar").style.width = `${Math.max(0, (b.hp / b.maxHp) * 100)}%`;
+
+        const currentHp = battleState.player.chars.reduce((sum, c) => sum + Math.max(0, c.hp), 0);
+        const maxHp = battleState.player.chars.reduce((sum, c) => sum + c.maxHp, 0);
+        document.getElementById("player-hp-txt").innerText = `HP: ${currentHp} / ${maxHp}`;
+        document.getElementById("player-hp-bar").style.width = `${(currentHp / maxHp) * 100}%`;
+    }
+
+    function renderBattleCards() {
+        const display = document.getElementById("battle-cards-display");
+        display.innerHTML = "";
+        
+        battleState.player.chars.forEach((char, idx) => {
+            const isDead = char.hp <= 0;
+            const isAct = char.acted;
+            let cssClass = "";
+            if (isDead || isAct || !battleState.isPlayerTurn || isProcessingAction || battleState.boss.hp <= 0) cssClass = "disabled";
+
+            display.innerHTML += `
+                <div class="char-card ${cssClass}" id="b-card-${idx}" onclick="playerAction(${idx})">
+                    ${char.loopCount > 0 ? `<span class="limit-badge">＋${char.loopCount}</span>` : ''}
+                    <span class="badge bg-${char.rarity}">${char.rarity}</span>
+                    <div style="font-weight:bold;">${char.name} ${isDead ? '(大破)' : isAct ? '(行動済)' : ''}</div>
+                    <div style="font-size:11px; margin-top:5px; color:#cbd5e1;">${char.desc}</div>
+                    <div style="font-size:11px; color:#94a3b8; margin-top:2px;">HP: ${Math.max(0, char.hp)}/${char.maxHp} ATK:${char.atk}</div>
+                </div>`;
+        });
+    }
+
+    function playerAction(idx) {
+        if (!battleState.isPlayerTurn || isProcessingAction || battleState.boss.hp <= 0) return;
+        
+        let char = battleState.player.chars[idx];
+        if (char.hp <= 0 || char.acted) return;
+
+        isProcessingAction = true;
+        renderBattleCards(); 
+
+        const cardEl = document.getElementById(`b-card-${idx}`);
+        cardEl.classList.add("attack-dash");
+
+        setTimeout(() => {
+            cardEl.classList.remove("attack-dash");
+            addLog("▶️ <b>" + char.name + "</b> の行動！");
+            let dmg = char.atk;
+            let isHeal = false;
+            let isSyn = false;
+
+            if (battleState.player.nextBuff) {
+                dmg = Math.floor(dmg * battleState.player.buffRate); 
+                addLog(`🔥 連鎖バフ適用！ダメージ ${battleState.player.buffRate} 倍！`);
+                battleState.player.nextBuff = false;
+            }
+
+            if (char.name === "ノア") {
+                battleState.boss.hp -= dmg;
+                battleState.player.chars.forEach(c => { if(c.hp > 0) c.hp = Math.min(c.maxHp, c.hp + 45); });
+                triggerPopup(45, true, false); 
+            } else if (char.name === "シグナル") {
+                battleState.boss.hp -= dmg;
+                battleState.boss.nextAtkCut = 0.25;
+                addLog("🔺 シグナルの妨害電波：次のボスの攻撃力を25%ダウン！");
+            } else if (char.name === "クロノス") {
+                battleState.boss.hp -= dmg;
+                battleState.player.nextBuff = true;
+                battleState.player.buffRate = 1.5; 
+            } else if (char.name === "アキラ") {
+                battleState.boss.hp -= dmg;
+                battleState.boss.nextDebuff = true;
+            } else if (char.name === "レイ") {
+                battleState.boss.hp -= dmg;
+                battleState.player.nextBuff = true;
+                battleState.player.buffRate = 1.3; 
+            } else if (char.name === "サクラ") {
+                battleState.boss.hp -= dmg;
+                battleState.player.chars.forEach(c => { if(c.hp > 0) c.hp = Math.min(c.maxHp, c.hp + 20); });
+                triggerPopup(20, true, false);
+                addLog("🌸 サクラのプログラム修復：味方全体のHPを20回復！");
+            } else if (char.name === "チカ") {
+                const hasRay = battleState.player.chars.some(c => c.name === "レイ" && c.hp > 0);
+                if (hasRay) { dmg = dmg + 65; isSyn = true; addLog("⚡ レイとの共鳴リンク！チカの出力が最大化！"); }
+                battleState.boss.hp -= dmg;
+            } else {
+                battleState.boss.hp -= dmg;
+                if (char.name === "ジョー") {
+                    char.hp = Math.min(char.maxHp, char.hp + 35); 
+                    triggerPopup(35, true, false);
+                    addLog("🔧 ジョーの自己リペア回路が作動：自身のHPを35回復！");
+                }
+            }
+
+            document.getElementById("boss-visual-box").classList.add("boss-shake");
+            setTimeout(() => document.getElementById("boss-visual-box").classList.remove("boss-shake"), 200);
+            triggerPopup(dmg, false, isSyn);
+
+            char.acted = true;
+            updateBattleUI();
+
+            if (battleState.boss.hp <= 0) {
+                renderBattleCards();
+                endBattle(true);
+                return;
+            }
+
+            const aliveAndReady = battleState.player.chars.some(c => c.hp > 0 && !c.acted);
+            if (!aliveAndReady) {
+                battleState.isPlayerTurn = false;
+                isProcessingAction = false; 
+                renderBattleCards();
+                setTimeout(bossAction, 800);
+            } else {
+                isProcessingAction = false; 
+                renderBattleCards();
+            }
+        }, 150);
+    }
+
+    function bossAction() {
+        if (battleState.boss.hp <= 0) return;
+
+        addLog("<br>👿 <b>ボスの全体侵食エラー！</b>");
+        let dmg = battleState.boss.atk;
+        
+        if (battleState.boss.nextDebuff) {
+            dmg = Math.floor(dmg / 2);
+            addLog("🛡️ アキラのコード妨害：攻撃力半減デバフ適用！");
+            battleState.boss.nextDebuff = false;
+        }
+
+        if (battleState.boss.nextAtkCut > 0) {
+            dmg = Math.floor(dmg * (1 - battleState.boss.nextAtkCut));
+            addLog(`📡 シグナルのジャミング：攻撃力を25%相殺！`);
+            battleState.boss.nextAtkCut = 0.0;
+        }
+
+        let aliveChars = battleState.player.chars.filter(c => c.hp > 0);
+        if (aliveChars.length > 0) {
+            let splitDmg = Math.floor(dmg / aliveChars.length);
+            aliveChars.forEach(c => {
+                c.hp -= splitDmg;
+                addLog(`💥 ${c.name} は ${splitDmg} の大ダメージを受けた。`);
+            });
+            triggerPopup(dmg, false, false);
+        }
+
+        const totalHp = battleState.player.chars.reduce((sum, c) => sum + Math.max(0, c.hp), 0);
+        
+        if (totalHp <= 0) {
+            updateBattleUI();
+            renderBattleCards();
+            endBattle(false);
+        } else {
+            battleState.player.chars.forEach(c => { if(c.hp > 0) c.acted = false; });
+            battleState.isPlayerTurn = true;
+            isProcessingAction = false; 
+            addLog("<br>🔄 <b>あなたのターン！</b>");
+            updateBattleUI();
+            renderBattleCards();
+        }
+    }
+
+    function endBattle(isWin) {
+        isProcessingAction = false; 
+        
+        battleState.player.chars.forEach(bChar => {
+            let pChar = state.pool.find(p => p.name === bChar.name);
+            if (pChar) pChar.currentHp = Math.max(0, bChar.hp);
+        });
+
+        if (isWin) {
+            if (state.layer === 50) {
+                state.highLayer = 50;
+                localStorage.setItem("lost_code_high_layer", 50);
+                addLog("<br>🏆 <b>【グランドフィナーレ】50層のエラーコアを完全に破壊しました！世界線が修復されます。</b>");
+                setTimeout(() => {
+                    switchScreen("clear-screen");
+                }, 1500);
+            } else {
+                state.stones += 1000; 
+                updateHeader();
+                addLog("<br>🎉 <b>戦術勝利！クリア報酬としてメモリー結晶1000個を獲得！</b>");
+                setTimeout(initRewardScreen, 1000);
+            }
+        } else {
+            addLog(`<br>💀 <b>世界線が崩壊しました。（最終到達階層: ${state.layer}）</b>`);
+            document.getElementById("battle-cards-display").innerHTML = `
+                <button class="btn" style="grid-column: span 3;" onclick="location.reload()">初期世界線へタイムリープ（リロード）</button>
+            `;
+        }
+    }
+
+    function initRewardScreen() {
+        switchScreen("reward-screen");
+        const container = document.getElementById("reward-options-container");
+        container.innerHTML = "";
+
+        if (!rewardEventState.isDoubleReward) {
+            rewardEventState.rewardCount = 1;
+            let luckyChance = 0.20 + ((state.layer - 1) * 0.001);
+            
+            if (Math.random() < luckyChance) {
+                rewardEventState.isDoubleReward = true;
+                document.getElementById("reward-title").innerHTML = `階層クリア報酬 <span style="color: #fbbf24; font-size: 15px; font-weight: bold; margin-left:10px;">✨ラッキーイベント発生！【報酬を2回選択可能】(発生率: ${(luckyChance*100).toFixed(1)}%)</span>`;
+            } else {
+                document.getElementById("reward-title").innerHTML = `階層クリア報酬 <span style="color: #94a3b8; font-size: 12px; font-weight: normal; margin-left:10px;">(現在のラッキー発生率: ${(luckyChance*100).toFixed(1)}%)</span>`;
+            }
+        }
+
+        const rewardTypes = ["UR_PROB", "SSR_PROB", "TEAM_HEAL", "BONUS_STONE", "ATK_BUFF"];
+        const shuffled = rewardTypes.sort(() => 0.5 - Math.random()).slice(0, 3);
+
+        currentRewards = {}; 
+
+        shuffled.forEach((type, index) => {
+            let btnText = "";
+            let randomValue = 0;
+
+            if (type === "UR_PROB") {
+                randomValue = parseFloat((Math.random() * (0.8 - 0.2) + 0.2).toFixed(1));
+                btnText = `【確率拡張】ガチャのUR排出率が恒久的に +${randomValue}% アップ`;
+            } else if (type === "SSR_PROB") {
+                randomValue = parseFloat((Math.random() * (2.0 - 1.0) + 1.0).toFixed(1));
+                btnText = `【確率拡張】ガチャのSSR排出率が恒久的に +${randomValue}% アップ`;
+            } else if (type === "TEAM_HEAL") {
+                btnText = "【全体修復】全キャラクターの最大HP+75 ＆ 現在HPを33%回復"; 
+            } else if (type === "BONUS_STONE") {
+                btnText = "【結晶抽出】ボーナスとしてメモリー結晶をさらに +2000個 チャージ";
+            } else if (type === "ATK_BUFF") {
+                randomValue = Math.floor(Math.random() * (35 - 15 + 1)) + 15; 
+                btnText = `【火力強化】全キャラクターの基礎攻撃力（ATK）が恒久的に +${randomValue} アップ`;
+            }
+
+            currentRewards[index] = { type: type, value: randomValue };
+            container.innerHTML += `<button class="reward-btn" onclick="selectReward(${index})">${btnText}</button>`;
+        });
+    }
+
+    function selectReward(index) {
+        const reward = currentRewards[index];
+        if (!reward) return;
+
+        const type = reward.type;
+        const val = reward.value;
+
+        if (type === "UR_PROB") {
+            if (state.isUrBoosted) {
+                state.baseUrRateBackup += (val / 100);
+                state.rates.UR = state.baseUrRateBackup * 3.5; 
+            } else {
+                state.rates.UR += (val / 100); 
+            }
+            addLog(`パッチ適用：URサルベージ確率が +${val}% 上昇しました。`);
+        } else if (type === "SSR_PROB") {
+            state.rates.SSR += (val / 100); 
+            addLog(`パッチ適用：SSRサルベージ確率が +${val}% 上充しました。`);
+        } else if (type === "TEAM_HEAL") {
+            state.buffs.hpPlus += 75; 
+            state.pool.forEach(char => {
+                const maxHp = getCharMaxHp(char); 
+                char.currentHp = Math.min(maxHp, char.currentHp + Math.floor(maxHp * 0.33));
+            });
+            addLog("パッチ適用：全ユニットの最大HPが75増加し、現在HPが33%修復されました。");
+        } else if (type === "BONUS_STONE") {
+            state.stones += 2000;
+            addLog("パッチ適用：結晶データを2000個抽出しました。");
+        } else if (type === "ATK_BUFF") {
+            state.buffs.atkPlus += val; 
+            addLog(`パッチ適用：全ユニットの基礎攻撃力（ATK）が +${val} 上昇しました。`);
+        }
+
+        if (rewardEventState.isDoubleReward && rewardEventState.rewardCount === 1) {
+            rewardEventState.rewardCount = 2;
+            addLog("✨ <b>ラッキーイベント効果！もう1つコードパッチを選択できます。</b>");
+            initRewardScreen(); 
+            return;
+        }
+
+        rewardEventState.isDoubleReward = false;
+        rewardEventState.rewardCount = 0;
+
+        state.layer++;
+        updateHeader(); 
+        switchScreen("gacha-screen");
+        
+        state.selectedIds = state.selectedIds.filter(name => {
+            let char = state.pool.find(p => p.name === name);
+            return char && char.currentHp > 0;
+        });
+        renderCollection();
+    }
+
+    window.onload = function() {
+        loadHighScore();
+        renderCollection();
+    };
+</script>
+
+</body>
+</html>
